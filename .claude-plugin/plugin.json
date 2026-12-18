@@ -1,0 +1,28 @@
+{
+  "name": "cross-stitch-pattern-maker",
+  "version": "1.0.0",
+  "description": "Cross stitch pattern maker: turn a photo or picture into a printable cross stitch pattern with a symbol chart PDF, DMC thread list with skein counts and a preview. Tested Python scripts, no upload, works on Mac, Windows and Linux.",
+  "author": {
+    "name": "Lorch Labs LLC",
+    "url": "https://lorchlabs.com"
+  },
+  "homepage": "https://lorchlabs.com/skills/cross-stitch-pattern-maker",
+  "repository": "https://github.com/LorchZachery/cross-stitch-pattern-maker",
+  "license": "MIT",
+  "keywords": [
+    "cross stitch pattern maker",
+    "photo to cross stitch pattern",
+    "convert picture to cross stitch pattern",
+    "photo to cross stitch pattern converter",
+    "free cross stitch pattern maker",
+    "cross stitch pattern maker app",
+    "custom cross stitch pattern from photo",
+    "cross stitch chart generator",
+    "dmc color match",
+    "dmc color chart",
+    "pet portrait cross stitch",
+    "pixel art to cross stitch",
+    "cross stitch size calculator",
+    "embroidery pattern from photo"
+  ]
+}

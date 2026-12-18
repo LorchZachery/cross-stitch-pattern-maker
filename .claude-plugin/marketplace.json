@@ -1,0 +1,18 @@
+{
+  "name": "cross-stitch-pattern-maker",
+  "owner": {
+    "name": "Lorch Labs LLC",
+    "url": "https://lorchlabs.com"
+  },
+  "metadata": {
+    "description": "Cross stitch pattern maker skill: turn a photo or picture into a printable pattern with a symbol chart PDF, DMC thread list and preview."
+  },
+  "plugins": [
+    {
+      "name": "cross-stitch-pattern-maker",
+      "source": "./",
+      "version": "1.0.0",
+      "description": "Turn photos, pet portraits, logos and pixel art into printable cross stitch patterns: symbol chart PDF over pages, DMC floss numbers with skein counts, finished size for any fabric count, and a preview."
+    }
+  ]
+}
