@@ -6,7 +6,7 @@ Uses only the PDF base fonts (Helvetica), so nothing is embedded and every PDF r
 import math
 import zlib
 
-from patternkit import SHAPES, text_on, COUNTS, skeins_needed
+from patternkit import SHAPES, text_on, COUNTS, skeins_needed, stitches_per_skein
 
 PAPER = {"letter": (612, 792), "a4": (595.28, 841.89)}
 
@@ -216,17 +216,15 @@ def chart_pages(gw, gh, pw, ph, cell, margin=36):
 
 
 def build_pdf(path, grid, threads, counts, symbols, opts):
-    """opts: title, paper, count, strands, chart ('color' or 'bw'), cell (pt), fabric (rgb), source, notes."""
+    """opts: title, paper, palette (its name), count, strands, chart ('color' or 'bw'), cell (pt), fabric (rgb)."""
     gh = len(grid)
     gw = len(grid[0])
-    pdf = PDF(opts.get("paper", "letter"), opts.get("title", "Cross stitch pattern"))
+    title = opts["title"]
+    pdf = PDF(opts["paper"], title)
     pw, ph = pdf.pw, pdf.ph
     m = 36
-    count = opts.get("count", 14)
-    strands = opts.get("strands", 2)
-    cell = opts.get("cell", 10.0)
-    color_chart = opts.get("chart", "color") == "color"
-    fabric = opts.get("fabric", (255, 255, 255))
+    count, strands, cell, fabric = opts["count"], opts["strands"], opts["cell"], opts["fabric"]
+    color_chart = opts["chart"] == "color"
     cols, rows, nx, ny = chart_pages(gw, gh, pw, ph, cell, m)
     n_key_pages = -(-len(threads) // 38)
     total_pages = 1 + n_key_pages + nx * ny
@@ -247,8 +245,8 @@ def build_pdf(path, grid, threads, counts, symbols, opts):
 
     # ---- cover
     p = pdf.new_page()
-    title = opts.get("title") or "Cross stitch pattern"
-    p.text(m, ph - m - 18, title[:70], 20, bold=True)
+    size = min(20, 20 * (pw - 2 * m) / max(1, text_width(title[:70], 20, True)))  # long titles shrink to fit
+    p.text(m, ph - m - 18, title[:70], size, bold=True)
     sub = f"{gw} x {gh} stitches  -  {len(threads)} colors  -  {total_stitches:,} stitches"
     p.text(m, ph - m - 38, sub, 11, rgb=(60, 60, 60))
     box_w, box_h = pw - 2 * m, ph * 0.42
@@ -283,11 +281,9 @@ def build_pdf(path, grid, threads, counts, symbols, opts):
         f"on {count}-count fabric.",
         "Bold lines mark every 10 stitches; the arrows on the chart edges point to the center row and column.",
         "Start in the middle of the fabric at the center of the chart, or count in from a corner.",
-        "Blank squares are not stitched (the fabric shows). Thread numbers are DMC floss color numbers.",
+        "Blank squares are not stitched (the fabric shows). Thread numbers: " + opts["palette"] + ".",
         "Screen and printer colors differ from real floss: check the threads against a real color card.",
     ]
-    if opts.get("notes"):
-        tips += opts["notes"][:3]
     for t in tips:
         for ln in _wrap(t, 9, pw - 2 * m - 10):
             p.text(m + 8, y, ln, 9)
@@ -315,10 +311,10 @@ def build_pdf(path, grid, threads, counts, symbols, opts):
     for k in range(n_key_pages):
         page_no += 1
         p = pdf.new_page()
-        p.text(m, ph - m - 16, "Thread key" + (f" (continued)" if k else ""), 16, bold=True)
-        p.text(m, ph - m - 32, f"{len(threads)} colors, DMC six-strand floss numbers. "
+        p.text(m, ph - m - 16, "Thread key" + (" (continued)" if k else ""), 16, bold=True)
+        p.text(m, ph - m - 32, f"{len(threads)} colors, {opts['palette']}. "
                                f"Skeins assume {strands} strand{'s' if strands != 1 else ''} on {count}-count "
-                               f"(about {_spk(count, strands):,} stitches per skein).", 9, rgb=(60, 60, 60))
+                               f"(about {stitches_per_skein(count, strands):,} stitches per skein).", 9, rgb=(60, 60, 60))
         y = ph - m - 56
         cx = [m, m + 40, m + 100, m + 330, m + 410]
         for x, h in zip(cx, ["Symbol", "Number", "Color name", "Stitches", "Skeins"]):
@@ -416,11 +412,6 @@ def build_pdf(path, grid, threads, counts, symbols, opts):
             foot(p, page_no)
     pdf.save(path)
     return {"pages": len(pdf.pages), "chart_pages": nx * ny, "key_pages": n_key_pages, "columns_per_page": cols, "rows_per_page": rows}
-
-
-def _spk(count, strands):
-    from patternkit import stitches_per_skein
-    return stitches_per_skein(count, strands)
 
 
 def _arrow(p, x, y, d):

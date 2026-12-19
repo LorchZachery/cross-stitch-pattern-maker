@@ -21,8 +21,14 @@ def parse_length(text):
     t = str(text).strip().lower().replace(" ", "")
     for suf, mul in (("inches", 1), ("inch", 1), ("in", 1), ('"', 1), ("cm", 1 / 2.54), ("mm", 1 / 25.4)):
         if t.endswith(suf):
-            return float(t[:-len(suf)]) * mul
-    return float(t)
+            t = t[:-len(suf)]
+            break
+    else:
+        mul = 1
+    inches = float(t) * mul
+    if not 0 < inches < 10_000:  # also catches nan and inf
+        raise ValueError("not a usable length")
+    return inches
 
 
 def grid_size(img_w, img_h, width=None, height=None):
@@ -39,22 +45,14 @@ def grid_size(img_w, img_h, width=None, height=None):
     raise ValueError("width or height needed")
 
 
-def finished_size(stitches, count):
-    return stitches / count
+def stitches_per_skein(count=14, strands=2):
+    s = 2.54 / count                       # stitch side in cm
+    per_stitch = (2 * math.sqrt(2) + 2) * s * strands   # two diagonals on top, two moves on the back
+    return int(SKEIN_CM * STRANDS_PER_SKEIN * (1 - WASTE) / per_stitch)
 
 
 def skeins_needed(stitches, count=14, strands=2):
-    if stitches <= 0:
-        return 0
-    s = 2.54 / count                       # stitch side in cm
-    per_stitch = (2 * math.sqrt(2) + 2) * s * strands   # two diagonals on top, two moves on the back
-    per_skein = SKEIN_CM * STRANDS_PER_SKEIN * (1 - WASTE) / per_stitch
-    return max(1, math.ceil(stitches / per_skein))
-
-
-def stitches_per_skein(count=14, strands=2):
-    s = 2.54 / count
-    return int(SKEIN_CM * STRANDS_PER_SKEIN * (1 - WASTE) / ((2 * math.sqrt(2) + 2) * s * strands))
+    return math.ceil(stitches / stitches_per_skein(count, strands))
 
 
 # ---------------------------------------------------------------- picture analysis
@@ -62,9 +60,7 @@ def stitches_per_skein(count=14, strands=2):
 def unique_colors(img, limit=1025):
     seen = set()
     rgb, a = img.rgb, img.alpha
-    n = img.width * img.height
-    step = 1
-    for i in range(0, n, step):
+    for i in range(img.width * img.height):
         if a is not None and a[i] < 128:
             continue
         seen.add(bytes(rgb[3 * i:3 * i + 3]))
@@ -319,6 +315,8 @@ def cleanup_confetti(grid, chosen, level=1):
         for j in range(gh):
             for i in range(gw):
                 v = grid[j][i]
+                if v < 0:  # blank squares stay blank: transparent areas and background are never filled in
+                    continue
                 same = 0
                 tally = {}
                 nb = 0
@@ -337,10 +335,10 @@ def cleanup_confetti(grid, chosen, level=1):
                 if best < 3:
                     continue
                 cands = [u for u, c in tally.items() if c == best]
-                if v >= 0 and len(cands) > 1:
+                if len(cands) > 1:
                     cands.sort(key=lambda u: de76(chosen[v].lab, chosen[u].lab) if u >= 0 else 1e9)
                 pick = cands[0]
-                if pick == -1 and v >= 0 and best < 5:
+                if pick == -1 and best < 5:
                     continue  # keep edge stitches unless they're really alone in the background
                 new[j][i] = pick
                 n_pass += 1
@@ -376,9 +374,9 @@ def merge_rare(grid, chosen, min_stitches):
     return merged
 
 
-def remove_background(grid, chosen, spec="auto", cells=None, gw=0):
+def remove_background(grid, chosen, spec="auto"):
     """Make the background unstitched. spec 'auto' uses the color most common on the border when it covers
-    at least 40% of it; a Thread index list can also be given. Flood-fills from the border only, so the same
+    at least 40% of it; an index into chosen can also be given. Flood-fills from the border only, so the same
     color inside the subject is kept. Returns (stitches removed, thread or None)."""
     gh = len(grid)
     gw = len(grid[0]) if gh else 0
@@ -388,7 +386,7 @@ def remove_background(grid, chosen, spec="auto", cells=None, gw=0):
     for j in range(1, gh - 1):
         border += [(0, j), (gw - 1, j)]
     if isinstance(spec, int):
-        target = {spec}
+        v, target = spec, {spec}
     else:
         tally = {}
         for x, y in border:
@@ -418,7 +416,7 @@ def remove_background(grid, chosen, spec="auto", cells=None, gw=0):
                 if 0 <= nx < gw and 0 <= ny < gh and (nx, ny) not in seen and grid[ny][nx] in target:
                     seen.add((nx, ny))
                     stack.append((nx, ny))
-    return removed, (chosen[min(target)] if isinstance(spec, int) else chosen[v]) if removed else None
+    return removed, chosen[v] if removed else None
 
 
 def count_stitches(grid, n):
@@ -447,9 +445,9 @@ def compact(grid, chosen):
 SHAPES = ["circle-filled", "square-filled", "triangle-up-filled", "diamond-filled", "triangle-down-filled",
           "star-filled", "circle", "square", "triangle-up", "diamond", "triangle-down", "star", "plus", "cross",
           "circle-dot", "square-dot"]
-# Letters and digits without look-alikes: no I/l/1, O/0, S/5, Z/2, B/8, g/9, 6/b, mirror pairs b/d/p/q, and no
-# lowercase letter that is just a small capital (c k o s u v w x z).
-LETTERS = list("ABCDEFGHJKLMNPRSTUVWXYZ") + list("347") + list("aefhmnrty") + list("#$%&?@=/*!<>~^[]{}")
+# Letters and digits without look-alikes: no I/l/1, O/0, S/5, Z/2, B/8, g/9, 6/b, mirror pairs b/d/p/q, no X
+# (the cross shape looks the same), and no lowercase letter that is just a small capital (c k o s u v w x z).
+LETTERS = list("ABCDEFGHJKLMNPRSTUVWYZ") + list("347") + list("aefghmnrty") + list("#$%&?@=/*!<>~^[]{}")
 SYMBOLS = SHAPES + LETTERS
 MAX_COLORS = len(SYMBOLS)
 
