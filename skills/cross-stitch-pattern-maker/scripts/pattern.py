@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from imgdecode import ImageError, load_image, write_png  # noqa: E402
-from colors import PaletteError, find_code, load_palette, parse_color, PALETTE_NAMES, de2000  # noqa: E402
+from colors import PaletteError, find_code, load_palette, parse_color, rgb_to_lab, PALETTE_NAMES, de2000  # noqa: E402
 import patternkit as pk  # noqa: E402
 from pdfchart import build_pdf, PAPER  # noqa: E402
 
@@ -105,49 +105,10 @@ def _stem(path):
     return keep[:80]
 
 
-def make_pattern(args):
-    notes = []
-    threads_all = load_palette(args.palette)
-    palette_name = PALETTE_NAMES.get(args.palette.lower(), os.path.basename(args.palette))
-    if (args.finished_width and args.width) or (args.finished_height and args.height):
-        notes.append("both a stitch count and a finished size were given; the stitch count (--width/--height) "
-                     "was used")
-    if args.finished_width or args.finished_height:
-        try:
-            if args.finished_width:
-                args.width = args.width or max(10, round(pk.parse_length(args.finished_width) * args.count))
-            if args.finished_height:
-                args.height = args.height or max(10, round(pk.parse_length(args.finished_height) * args.count))
-        except ValueError:
-            raise SystemExit("error: --finished-width/--finished-height must look like 8in, 20cm or 200mm")
-    want_long = max(args.width or 0, args.height or 0) or DEFAULT_WIDTH
-    img = load_image(args.image, need=max(300, 3 * want_long), converters=not args.no_converters)
-    notes += img.notes
-    pixel_art = args.pixel_art == "yes" or (args.pixel_art == "auto" and not args.width and not args.height
-                                             and pk.looks_like_pixel_art(img))
-    if pixel_art and not args.width and not args.height:
-        gw, gh = img.width, img.height
-    else:
-        if not args.width and not args.height:
-            args.width = DEFAULT_WIDTH if img.width >= img.height else None
-            args.height = None if img.width >= img.height else DEFAULT_WIDTH
-        gw, gh = pk.grid_size(img.width, img.height, args.width, args.height)
-    if gw * gh > 400_000:
-        raise SystemExit(f"error: {gw} x {gh} stitches is too big for one pattern (over 400,000 stitches)")
-    if not pixel_art and max(gw, gh) > max(img.width, img.height):
-        notes.append(f"the picture is only {img.width} x {img.height} pixels, smaller than the pattern: "
-                     "expect a blocky look; a bigger photo gives more detail")
-    ncolors = args.colors or DEFAULT_COLORS
-    cells = pk.resample(img, gw, gh)
-    chosen = pk.choose_threads(cells, threads_all, ncolors, exact=pixel_art)
-    if not chosen:
-        raise SystemExit("error: the picture is completely transparent, so there's nothing to stitch")
-    grid = pk.assign(cells, gw, gh, chosen, dither=args.dither)
-    cleanup = args.cleanup if args.cleanup is not None else (0 if pixel_art or args.dither else 1)
-    min_st = args.min_stitches if args.min_stitches is not None else (0 if pixel_art else 10)
-    # replacements
+def _swap_threads(specs, grid, chosen, threads_all, palette_name, notes):
+    """Apply each --replace OLD=NEW to the grid and the chosen threads. Returns [(old code, new code)]."""
     replaced = []
-    for rep in args.replace:
+    for rep in specs:
         if "=" not in rep:
             raise SystemExit(f"error: --replace needs OLD=NEW, like 310=3371 (got {rep!r})")
         old, new = (s.strip() for s in rep.split("=", 1))
@@ -169,9 +130,12 @@ def make_pattern(args):
         else:
             chosen[frm[0]] = to
         replaced.append((old, to.code))
-    # background
+    return replaced
+
+
+def _blank_background(bg, grid, chosen, threads_all, notes):
+    """Apply --background. Returns (stitches removed, thread or None)."""
     bg_removed, bg_thread = 0, None
-    bg = (args.background or "none").strip()
     if bg.lower() not in ("none", "no", "off", ""):
         if bg.lower() == "auto":
             bg_removed, bg_thread = pk.remove_background(grid, chosen, "auto")
@@ -184,7 +148,6 @@ def make_pattern(args):
                     rgb = parse_color(bg)
                 except ValueError as e:
                     raise SystemExit(f"error: --background: {e}")
-                from colors import rgb_to_lab
                 lab = rgb_to_lab(rgb)
                 t = min(chosen, key=lambda c: de2000(lab, c.lab))
                 if de2000(lab, t.lab) > 12:
@@ -192,8 +155,59 @@ def make_pattern(args):
                     notes.append(f"--background {bg}: no thread in the pattern is close to that color")
             if t is not None and t in chosen:
                 bg_removed, bg_thread = pk.remove_background(grid, chosen, chosen.index(t))
+                if not bg_removed:
+                    notes.append(f"--background {bg}: thread {t.code} doesn't touch the picture's edges, so nothing "
+                                 "was removed")
             elif t is not None:
                 notes.append(f"--background {bg}: that thread isn't in this pattern")
+    return bg_removed, bg_thread
+
+
+def make_pattern(args):
+    notes = []
+    threads_all = load_palette(args.palette)
+    palette_name = PALETTE_NAMES.get(args.palette.lower(), os.path.basename(args.palette))
+    if (args.finished_width and args.width) or (args.finished_height and args.height):
+        notes.append("both a stitch count and a finished size were given; the stitch count (--width/--height) "
+                     "was used")
+    if args.finished_width or args.finished_height:
+        try:
+            if args.finished_width:
+                args.width = args.width or max(10, round(pk.parse_length(args.finished_width) * args.count))
+            if args.finished_height:
+                args.height = args.height or max(10, round(pk.parse_length(args.finished_height) * args.count))
+        except ValueError:
+            raise SystemExit("error: --finished-width/--finished-height must be a size like 8in, 20cm or 200mm")
+    want_long = max(args.width or 0, args.height or 0) or DEFAULT_WIDTH
+    img = load_image(args.image, need=max(300, 3 * want_long), converters=not args.no_converters)
+    pixel_art = args.pixel_art == "yes" or (args.pixel_art == "auto" and not args.width and not args.height
+                                             and pk.looks_like_pixel_art(img))
+    if pixel_art and not args.width and not args.height:
+        gw, gh = img.source_size
+    else:
+        if not args.width and not args.height:
+            args.width = DEFAULT_WIDTH if img.width >= img.height else None
+            args.height = None if img.width >= img.height else DEFAULT_WIDTH
+        gw, gh = pk.grid_size(img.width, img.height, args.width, args.height)
+    if gw * gh > 400_000:
+        raise SystemExit(f"error: {gw} x {gh} stitches is too big for one pattern (over 400,000 stitches)")
+    if img.scale > 1 and max(img.width, img.height) < 3 * max(gw, gh):
+        # the first read was too small for this pattern (a tall photo with only --width, or 1 pixel = 1 stitch)
+        img = load_image(args.image, need=3 * max(gw, gh), converters=not args.no_converters)
+    notes += img.notes
+    if not pixel_art and max(gw, gh) > max(img.width, img.height):
+        notes.append(f"the picture is only {img.width} x {img.height} pixels, smaller than the pattern: "
+                     "expect a blocky look; a bigger photo gives more detail")
+    ncolors = args.colors or (pk.MAX_COLORS if pixel_art else DEFAULT_COLORS)
+    cells = pk.resample(img, gw, gh)
+    chosen = pk.choose_threads(cells, threads_all, ncolors, exact=pixel_art)
+    if not chosen:
+        raise SystemExit("error: the picture is completely transparent, so there's nothing to stitch")
+    grid = pk.assign(cells, gw, gh, chosen, dither=args.dither)
+    cleanup = args.cleanup if args.cleanup is not None else (0 if pixel_art or args.dither else 1)
+    min_st = args.min_stitches if args.min_stitches is not None else (0 if pixel_art else 10)
+    replaced = _swap_threads(args.replace, grid, chosen, threads_all, palette_name, notes)
+    bg_removed, bg_thread = _blank_background(args.background.strip(), grid, chosen, threads_all, notes)
     transparent = sum(1 for c in cells if c is None)
     confetti, confetti_blank = pk.cleanup_confetti(grid, chosen, cleanup)
     merged = pk.merge_rare(grid, chosen, min_st)
@@ -226,7 +240,7 @@ def make_pattern(args):
         raise SystemExit(f"error: --fabric-color: {e}")
     title = args.title or stem.replace("_", " ").replace("-", " ").strip() or "Cross stitch pattern"
     pdf_info = build_pdf(paths["-pattern.pdf"], grid, threads, counts, symbols, {
-        "title": title, "paper": args.paper, "count": args.count, "strands": args.strands,
+        "title": title, "paper": args.paper, "palette": palette_name, "count": args.count, "strands": args.strands,
         "chart": args.chart, "cell": cell, "fabric": fabric})
     _preview(paths["-preview.png"], grid, threads, fabric)
     skeins = [pk.skeins_needed(c, args.count, args.strands) for c in counts]
@@ -322,7 +336,8 @@ def render_markdown(r):
     src = f"{r['image_format']}, {r['image_size'][0]} x {r['image_size'][1]} pixels"
     if r["decoded_scale"] != "full":
         src += f", read at {r['decoded_scale']} size"
-    lines.append(f"- Picture: {src}" + ("; treated as pixel art (1 pixel = 1 stitch)" if r["pixel_art"] else ""))
+    lines.append(f"- Picture: {src}" + ("; treated as pixel art" if r["pixel_art"] else "")
+                 + (" (1 pixel = 1 stitch)" if r["pixel_art"] and r["image_size"] == [r["width"], r["height"]] else ""))
     cl = []
     if r["confetti_fixed"]:
         cl.append(f"{r['confetti_fixed']} stray single stitches merged into their neighbors"
@@ -362,27 +377,23 @@ def main(argv=None):
         report = make_pattern(args)
     except ImageError as e:
         msg = f"Can't read {os.path.basename(args.image)}: {e}"
-        if args.json:
-            print(json.dumps({"error": msg}))
-        else:
-            print(msg, file=sys.stderr)
-        return 1
     except PaletteError as e:
-        print(f"error: {e}", file=sys.stderr)
-        return 1
+        msg = f"error: {e}"
+    except OSError as e:
+        msg = f"error: can't write to {args.out}: {e.strerror or e}"
     except SystemExit as e:
-        if isinstance(e.code, str):
-            if args.json:
-                print(json.dumps({"error": e.code.replace("error: ", "")}))
-            else:
-                print(e.code, file=sys.stderr)
-            return 1
-        raise
-    if args.json:
-        print(json.dumps(report, indent=1))
+        msg = e.code
     else:
-        sys.stdout.write(render_markdown(report))
-    return 0
+        if args.json:
+            print(json.dumps(report, indent=1))
+        else:
+            sys.stdout.write(render_markdown(report))
+        return 0
+    if args.json:
+        print(json.dumps({"error": msg.replace("error: ", "", 1)}))
+    else:
+        print(msg, file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@
 | Pixel art came out blurry or got extra colors | Use the original PNG (not a JPG or a scaled screenshot). `--pixel-art yes` forces 1 pixel = 1 stitch. |
 | Pixel art was treated as a photo | It is over 200 pixels, has more than 64 colors, or few flat areas (scaled or anti-aliased). Use `--pixel-art yes` and `--colors N`. |
 | "isn't a picture file we recognise" | The file is something else (a PDF, a document) or damaged. |
+| "the file is damaged or incomplete" | An interrupted download or copy. Use the original, or open it in a photo app and save a new JPG or PNG. |
 | "iPhone HEIC photo ... no converter" | See references/pictures-and-photos.md: switch the camera to Most Compatible, or export as JPEG. |
 | "already exists ... use --overwrite" | A pattern with the same name is in that folder; add `--overwrite` or pick another `-o`. |
 | "too big for one pattern" | Over 400,000 stitches: use a smaller `--width` or split the picture. |

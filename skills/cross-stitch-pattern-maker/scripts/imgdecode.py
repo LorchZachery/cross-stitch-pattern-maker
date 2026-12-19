@@ -8,6 +8,7 @@ all a stitch chart needs and keeps a 12-megapixel phone photo to a few seconds.
     img = load_image("photo.jpg", need=400)   # long side of at least ~400 px is enough
     img.width, img.height, img.rgb (bytearray, 3 bytes per pixel), img.alpha (bytearray or None)
 """
+import math
 import os
 import re
 import shutil
@@ -50,6 +51,8 @@ def sniff(head):
         return "WEBP"
     if head[4:8] == b"ftyp":
         brand = head[8:12]
+        if brand in (b"qt  ", b"isom", b"iso2", b"mp41", b"mp42", b"M4V ", b"avc1", b"3gp4", b"3gp5"):
+            return "VIDEO"
         if brand in (b"avif", b"avis"):
             return "AVIF"
         return "HEIC"
@@ -77,6 +80,17 @@ def load_image(path, need=0, converters=True):
     if not data:
         raise ImageError("the file is empty")
     kind = sniff(data[:32])
+    try:
+        img = _decode(path, data, kind, need, converters)
+    except (struct.error, LookupError, ValueError, TypeError, ArithmeticError):  # cut off or garbled inside
+        raise ImageError("the file is damaged or incomplete; use the original, or open it in a photo app and save "
+                         "it as a new JPG or PNG")
+    if img.width < 1 or img.height < 1:
+        raise ImageError("the picture has no pixels")
+    return img
+
+
+def _decode(path, data, kind, need, converters):
     if kind == "JPEG":
         img = decode_jpeg(data, need)
     elif kind == "PNG":
@@ -92,11 +106,17 @@ def load_image(path, need=0, converters=True):
     elif kind == "PDF":
         raise ImageError("this is a PDF, not a picture. Export the page as a JPG or PNG first "
                          "(on a Mac: open it in Preview, File > Export, Format JPEG)")
+    elif kind == "VIDEO":
+        raise ImageError("this is a video, not a picture. Pause it on a good frame, take a screenshot and use that")
     else:
         raise ImageError("this isn't a picture file we recognise (JPG, PNG, GIF, BMP, HEIC or WebP)")
-    if img.width < 1 or img.height < 1:
-        raise ImageError("the picture has no pixels")
     return img
+
+
+def _check_size(w, h, limit=60_000_000):
+    """Refuse before allocating: a tiny damaged or hostile file can claim billions of pixels."""
+    if w * h > limit:
+        raise ImageError(f"the picture is {w} x {h} pixels, too big; save a smaller copy first")
 
 
 def _convert_external(path, kind, need, converters):
@@ -108,10 +128,14 @@ def _convert_external(path, kind, need, converters):
     if not converters:
         raise ImageError(f"this is {how}, which needs converting first. {tip}")
     tmpdir = tempfile.mkdtemp(prefix="xstitch-")
-    out = os.path.join(tmpdir, "converted.png")
+    # HEIC goes through JPEG: sips keeps the rotation tag there (in a PNG it's lost and portrait photos come out
+    # sideways), and big JPEGs are read at reduced size. The others can be transparent, so they need PNG.
+    ext = "jpg" if kind == "HEIC" else "png"
+    out = os.path.join(tmpdir, "converted." + ext)
+    path = os.path.abspath(path)  # a name starting with "-" must not be read as an option
     cmds = []
     if sys.platform == "darwin" and shutil.which("sips"):
-        cmds.append(["sips", "-s", "format", "png", path, "--out", out])
+        cmds.append(["sips", "-s", "format", "jpeg" if ext == "jpg" else "png", path, "--out", out])
     for exe in ("magick", "convert"):
         if shutil.which(exe):
             cmds.append([exe, path + "[0]", "-auto-orient", out])
@@ -123,12 +147,13 @@ def _convert_external(path, kind, need, converters):
             except (OSError, subprocess.SubprocessError):
                 continue
             if os.path.exists(out) and os.path.getsize(out) > 0:
-                with open(out, "rb") as f:
-                    img = decode_png(f.read())
+                img = load_image(out, need)
                 img.format = f"{kind} (converted with {os.path.basename(cmd[0])})"
                 return img
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+    if cmds:
+        raise ImageError(f"this is {how}, but it couldn't be converted (the file may be damaged). {tip}")
     raise ImageError(f"this is {how}, and this computer has no converter for it. {tip}")
 
 
@@ -326,6 +351,7 @@ def decode_jpeg(data, need=0):
                 raise ImageError(f"this is a {prec}-bit JPEG (medical or scientific); save it as a normal JPG or PNG")
             if H == 0:
                 raise ImageError("the JPEG doesn't say its height (DNL files aren't supported)")
+            _check_size(W, H, 250_000_000)  # 200 MP phone photos are fine: they're read at reduced size
             comps = []
             for c in range(nc):
                 cid, hv, tq = seg[6 + 3 * c:9 + 3 * c]
@@ -385,8 +411,6 @@ def decode_jpeg(data, need=0):
                 cut_rows = min(cut_rows, rows)
             elif eob_state["cut"]:
                 detail_cut = True
-        else:
-            pass
     if frame is None:
         raise ImageError("the JPEG is damaged or incomplete (no picture header)")
     W, H, hmax, vmax, mcux, mcuy = frame
@@ -434,7 +458,6 @@ def _decode_scan(body, frame, scomps, hts, ri, progressive, Ss, Se, Ah, Al, scal
     interval = ri if ri else total
     for c, _, _ in scomps:
         c["pred"] = 0
-    st["eobrun"] = 0
     dc_only = scale == 8
     kneed = _needed_k(scale) if scale != 1 else 64
     p1 = 1 << Al
@@ -585,7 +608,7 @@ def _decode_scan(body, frame, scomps, hts, ri, progressive, Ss, Se, Ah, Al, scal
                             & ((1 << s) - 1)
                         p += s
                         if k < 64:
-                            blk[ZIGZAG_K[k]] = _extend(v, s) * p1
+                            blk[ZIGZAG[k]] = _extend(v, s) * p1
                         k += 1
                 else:
                     k = Ss
@@ -609,7 +632,7 @@ def _decode_scan(body, frame, scomps, hts, ri, progressive, Ss, Se, Ah, Al, scal
                                     p += r
                                 break
                             while k <= Se:
-                                z = ZIGZAG_K[k]
+                                z = ZIGZAG[k]
                                 cv = blk[z]
                                 if cv != 0:
                                     b = p >> 3
@@ -623,11 +646,11 @@ def _decode_scan(body, frame, scomps, hts, ri, progressive, Ss, Se, Ah, Al, scal
                                         break
                                 k += 1
                             if s and k <= Se:
-                                blk[ZIGZAG_K[k]] = s
+                                blk[ZIGZAG[k]] = s
                             k += 1
                     if eobrun > 0:
                         while k <= Se:
-                            z = ZIGZAG_K[k]
+                            z = ZIGZAG[k]
                             cv = blk[z]
                             if cv != 0:
                                 b = p >> 3
@@ -637,15 +660,12 @@ def _decode_scan(body, frame, scomps, hts, ri, progressive, Ss, Se, Ah, Al, scal
                                     blk[z] = cv + p1 if cv >= 0 else cv + m1
                             k += 1
                         eobrun -= 1
-        st["eobrun"] = eobrun
-
-
-# progressive blocks are stored in natural (row-major) order; baseline reduced blocks in zigzag order
-ZIGZAG_K = ZIGZAG
+    if ui < total:  # cut off exactly at a restart marker: whole intervals are missing
+        st["ui"] = ui
+        st["cut"] = True
 
 
 def _jpeg_pixels(frame, comps, qt, scale, adobe):
-    import math
     W, H, hmax, vmax, mcux, mcuy = frame
     nn = 8 // scale
     ow, oh = -(-W // scale), -(-H // scale)
@@ -821,14 +841,6 @@ def _orient(img, o):
 
 # ---------------------------------------------------------------- PNG
 
-def _paeth(a, b, c):
-    p = a + b - c
-    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-    if pa <= pb and pa <= pc:
-        return a
-    return b if pb <= pc else c
-
-
 def _unfilter(raw, width, height, bpp_bits, channels):
     """Undo PNG row filters. Returns list of row bytes."""
     stride = (width * bpp_bits + 7) // 8
@@ -910,16 +922,15 @@ def decode_png(data):
     if ihdr is None:
         raise ImageError("the PNG is damaged (no header)")
     W, H, depth, ctype, _, _, interlace = ihdr
-    if W * H > 60_000_000:
-        raise ImageError(f"the PNG is {W} x {H} pixels, too big; save a smaller copy first")
+    _check_size(W, H)
     nsamp = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(ctype)
     if nsamp is None:
         raise ImageError("the PNG has an unknown color type")
-    try:
-        raw = zlib.decompressobj().decompress(b"".join(idat))
+    bits = depth * nsamp
+    try:  # never unpack more than the pixels need (plus filter bytes and interlace padding)
+        raw = zlib.decompressobj().decompress(b"".join(idat), W * H * bits // 8 + 4 * (H + 8))
     except zlib.error:
         raise ImageError("the PNG data is damaged")
-    bits = depth * nsamp
     rgb = bytearray(W * H * 3)
     alpha = None
     has_alpha = ctype in (4, 6) or trns is not None
@@ -980,7 +991,7 @@ def decode_png(data):
                 s = _samples(row, pw, depth, nsamp)
                 for i in range(pw):
                     put(x0 + i * dx, y0 + j * dy, s, i)
-    if ctype in (0, 2) and trns is not None and ctype == 2 and len(trns) >= 6:
+    if ctype == 2 and trns is not None and len(trns) >= 6:
         tr = struct.unpack(">HHH", trns[:6])
         if depth == 16:
             tr = tuple(v >> 8 for v in tr)
@@ -1002,12 +1013,17 @@ def _lzw(data, min_size, npix):
     dic = [bytes((i,)) for i in range(clear)] + [b"", b""]
     out = bytearray()
     prev = None
-    bitpos = 0
-    nbits = len(data) * 8
-    big = int.from_bytes(data, "little")
-    while bitpos + size <= nbits and len(out) < npix:
-        code = (big >> bitpos) & ((1 << size) - 1)
-        bitpos += size
+    acc = nbits = pos = 0
+    while len(out) < npix:
+        while nbits < size and pos < len(data):
+            acc |= data[pos] << nbits
+            nbits += 8
+            pos += 1
+        if nbits < size:
+            break
+        code = acc & ((1 << size) - 1)
+        acc >>= size
+        nbits -= size
         if code == clear:
             size = min_size + 1
             dic = dic[:clear + 2]
@@ -1038,7 +1054,8 @@ def _lzw(data, min_size, npix):
 
 
 def decode_gif(data):
-    W, H, flags, bg, _ = struct.unpack("<HHBBB", data[6:13])
+    W, H, flags, _, _ = struct.unpack("<HHBBB", data[6:13])
+    _check_size(W, H)
     pos = 13
     gct = None
     if flags & 0x80:
@@ -1059,6 +1076,7 @@ def decode_gif(data):
             pos += 1
         elif b == 0x2C:
             x0, y0, w, h, f = struct.unpack("<HHHHB", data[pos + 1:pos + 10])
+            _check_size(w, h)
             pos += 10
             ct = gct
             if f & 0x80:
@@ -1066,6 +1084,8 @@ def decode_gif(data):
                 ct = data[pos:pos + n]
                 pos += n
             min_size = data[pos]
+            if not 1 <= min_size <= 8:
+                raise ImageError("the GIF is damaged")
             pos += 1
             buf = bytearray()
             while pos < len(data) and data[pos]:
@@ -1077,9 +1097,10 @@ def decode_gif(data):
             else:
                 order = list(range(h))
             rgb = bytearray(b"\xff" * (W * H * 3))
-            alpha = bytearray(W * H) if True else None
+            alpha = bytearray(W * H)
             if ct is None:
                 ct = bytes(range(256)) * 3
+            ct += bytes(768 - len(ct))  # color numbers past the end of a short table are black
             for j, yy in enumerate(order):
                 for i in range(w):
                     k = j * w + i
@@ -1095,6 +1116,9 @@ def decode_gif(data):
             img = Image(W, H, rgb, alpha if min(alpha) < 255 else None, "GIF")
             if b"NETSCAPE2.0" in data[:pos] or data.count(b"\x21\xf9\x04") > 1:
                 img.notes.append("animated GIF: the first frame was used")
+            if len(idx) < w * h:
+                img.notes.append("the GIF file is cut off: the missing part is left unstitched; use the complete file "
+                                 "if you have it")
             return img
         elif b == 0x3B:
             break
@@ -1119,6 +1143,14 @@ def decode_bmp(data):
         raise ImageError("this BMP is compressed (RLE); open it in Paint and save it as PNG")
     flip = H > 0
     H = abs(H)
+    _check_size(W, H)
+    green_bits = 5
+    if comp == 3:  # the file says which bits hold red, green and blue
+        masks = struct.unpack("<III", data[54:66])
+        if bpp == 16 and masks == (0xF800, 0x7E0, 0x1F):
+            green_bits = 6
+        elif masks != ((0x7C00, 0x3E0, 0x1F) if bpp == 16 else (0xFF0000, 0xFF00, 0xFF)):
+            raise ImageError("this BMP has an unusual color layout; open it in Paint and save it as PNG")
     ncol = 0
     if bpp <= 8:
         ncol = struct.unpack("<I", data[46:50])[0] if hsize >= 40 else 0
@@ -1150,8 +1182,9 @@ def decode_bmp(data):
         elif bpp == 16:
             for x in range(W):
                 v = row[2 * x] | row[2 * x + 1] << 8
-                r, g, b = (v >> 10) & 31, (v >> 5) & 31, v & 31
-                rgb[o + 3 * x:o + 3 * x + 3] = bytes((r * 255 // 31, g * 255 // 31, b * 255 // 31))
+                gmax = (1 << green_bits) - 1
+                r, g, b = (v >> (5 + green_bits)) & 31, (v >> 5) & gmax, v & 31
+                rgb[o + 3 * x:o + 3 * x + 3] = bytes((r * 255 // 31, g * 255 // gmax, b * 255 // 31))
         else:
             raise ImageError(f"this BMP uses {bpp} bits per pixel, which isn't supported")
     if alpha is not None and (max(alpha) == 0 or min(alpha) == 255):
@@ -1166,6 +1199,7 @@ def decode_ppm(data):
     if not m:
         raise ImageError("the PPM/PGM header is damaged")
     kind, W, H, maxv = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
+    _check_size(W, H)
     body = data[m.end():]
     ch = 3 if kind in (b"P3", b"P6") else 1
     if kind in (b"P2", b"P3"):
@@ -1177,6 +1211,8 @@ def decode_ppm(data):
         if maxv != 255:
             vals = [v * 255 // maxv for v in vals]
     vals = bytes(vals)
+    if len(vals) < W * H * ch:
+        raise ImageError("the PPM/PGM file is cut off")
     if ch == 1:
         rgb = bytearray(W * H * 3)
         rgb[0::3] = vals

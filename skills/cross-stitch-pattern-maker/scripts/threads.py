@@ -55,7 +55,8 @@ def main(argv=None):
     try:
         threads = load_palette(args.palette)
     except PaletteError as e:
-        print(f"error: {e}", file=sys.stderr)
+        print(json.dumps({"error": str(e)}) if args.json else f"error: {e}",
+              file=sys.stdout if args.json else sys.stderr)
         return 1
     pal = PALETTE_NAMES.get(args.palette.lower(), os.path.basename(args.palette))
     if not args.queries and not args.search and not args.list:

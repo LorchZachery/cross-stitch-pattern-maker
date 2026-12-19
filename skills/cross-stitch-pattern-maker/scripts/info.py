@@ -22,11 +22,7 @@ import patternkit as pk  # noqa: E402
 WIDTHS = (60, 80, 100, 120, 150, 200, 250)
 
 
-def plan(img_w, img_h, count, sizes=None):
-    """sizes: list of (gw, gh); default: the picture's long side at each of WIDTHS."""
-    if sizes is None:
-        sizes = [pk.grid_size(img_w, img_h, width=w) if img_w >= img_h else pk.grid_size(img_w, img_h, height=w)
-                 for w in WIDTHS]
+def plan(sizes, count):
     rows = []
     for gw, gh in sizes:
         rows.append({"stitches": [gw, gh], "total": gw * gh,
@@ -44,15 +40,14 @@ def inspect(path, count=14, finished_width=None, finished_height=None, converter
          "pixel_art": pk.looks_like_pixel_art(img), "notes": img.notes, "count": count}
     if r["pixel_art"]:
         r["colors_in_picture"] = pk.unique_colors(img, 257)
-    sizes = None
+    sizes = [pk.grid_size(sw, sh, width=w) if sw >= sh else pk.grid_size(sw, sh, height=w) for w in WIDTHS]
     if finished_width or finished_height:
         w = round(pk.parse_length(finished_width) * count) if finished_width else None
         h = round(pk.parse_length(finished_height) * count) if finished_height else None
         sizes = [pk.grid_size(sw, sh, w, h)]
     elif r["pixel_art"]:
-        sizes = [(sw, sh)] + [s for s in (pk.grid_size(sw, sh, width=w) if sw >= sh else pk.grid_size(sw, sh, height=w)
-                                          for w in WIDTHS) if s != (sw, sh)]
-    r["plan"] = plan(sw, sh, count, sizes)
+        sizes = [(sw, sh)] + [s for s in sizes if s != (sw, sh)]
+    r["plan"] = plan(sizes, count)
     tips = []
     if r["pixel_art"]:
         tips.append(f"Looks like pixel art ({r.get('colors_in_picture')} colors): pattern.py will use 1 pixel = 1 "
@@ -113,7 +108,7 @@ def main(argv=None):
         except ImageError as e:
             rs.append({"file": p, "error": str(e)})
         except ValueError:
-            ap.error("--finished-width/--finished-height must look like 8in, 20cm or 200mm")
+            ap.error("--finished-width/--finished-height must be a size like 8in, 20cm or 200mm")
     if args.json:
         print(json.dumps(rs if len(rs) > 1 else rs[0], indent=1))
     else:

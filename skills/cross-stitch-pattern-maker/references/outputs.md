@@ -8,7 +8,7 @@
 2. **Thread key**: one row per color, most used first: symbol (on the thread color, or black on white with a color chip in `--chart bw`), DMC number, color name, stitches and skeins, with a total. 38 colors per page.
 3. **Chart pages**: the pattern split evenly over pages (on letter at the default 10 pt squares, up to 40 to 50 columns and 60 rows per page). Each square is one full cross stitch. Thin lines between squares, bold lines every 10 stitches, column numbers above and below and row numbers on both sides at every 10, and red arrows on the edges at the center row and column. Blank squares are not stitched.
 
-Fonts: only the PDF base font Helvetica, so it prints the same everywhere. Symbols are drawn shapes (filled and outline circle, square, triangles, diamond, star, plus, cross, and a circle and a square with a dot), then capital letters, the digits 3, 4 and 7, a few lowercase letters and punctuation, chosen to avoid look-alikes (no I/l/1, O/0, S/5, Z/2, B/8, b/d/p/q, and no lowercase letter that looks like a small capital). Print at 100% ("actual size"), not "fit to page".
+Fonts: only the PDF base font Helvetica, so it prints the same everywhere. Symbols are drawn shapes (filled and outline circle, square, triangles, diamond, star, plus, cross, and a circle and a square with a dot), then capital letters, the digits 3, 4 and 7, a few lowercase letters and punctuation, chosen to avoid look-alikes (no I/l/1, O/0, S/5, Z/2, B/8, ×/X, b/d/p/q, and no lowercase letter that looks like a small capital). Print at 100% ("actual size"), not "fit to page".
 
 ## NAME-preview.png
 

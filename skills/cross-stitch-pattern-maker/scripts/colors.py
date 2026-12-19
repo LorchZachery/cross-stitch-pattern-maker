@@ -28,25 +28,6 @@ def rgb_to_lab(rgb):
     return (116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz))
 
 
-def lab_to_rgb(lab):
-    L, a, b = lab
-    fy = (L + 16) / 116
-    fx, fz = fy + a / 500, fy - b / 200
-
-    def inv(t):
-        return t ** 3 if t ** 3 > 216 / 24389 else (116 * t - 16) / (24389 / 27)
-    x, y, z = inv(fx) * 0.95047, inv(fy), inv(fz) * 1.08883
-    r = 3.2404542 * x - 1.5371385 * y - 0.4985314 * z
-    g = -0.9692660 * x + 1.8760108 * y + 0.0415560 * z
-    bb = 0.0556434 * x - 0.2040259 * y + 1.0572252 * z
-
-    def enc(c):
-        c = max(0.0, min(1.0, c))
-        c = 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
-        return int(round(c * 255))
-    return (enc(r), enc(g), enc(bb))
-
-
 def de76(a, b):
     return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
 
@@ -105,9 +86,6 @@ class Thread:
     def hex(self):
         return "#%02X%02X%02X" % self.rgb
 
-    def __repr__(self):
-        return f"Thread({self.code!r}, {self.name!r}, {self.hex})"
-
 
 class PaletteError(Exception):
     pass
@@ -126,7 +104,7 @@ def parse_color(text):
     if m:
         h = m.group(1)
         return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
-    m = re.fullmatch(r"#?([0-9a-f]{3})", t)
+    m = re.fullmatch(r"#([0-9a-f]{3})", t)  # the # is required: a bare 999 is a mistyped thread number, not gray
     if m:
         h = m.group(1)
         return tuple(int(c * 2, 16) for c in h)
@@ -142,8 +120,11 @@ def load_palette(spec="dmc"):
     if not os.path.exists(path):
         raise PaletteError(f"no palette {spec!r}: use dmc or a CSV file with code,name,hex columns")
     threads = []
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        rows = list(csv.reader(f))
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            rows = list(csv.reader(f))
+    except (OSError, UnicodeDecodeError, csv.Error):
+        raise PaletteError(f"can't read {path}: save it as a CSV file in UTF-8")
     if not rows:
         raise PaletteError(f"{path} is empty")
     head = [h.strip().lower() for h in rows[0]]
@@ -164,6 +145,8 @@ def load_palette(spec="dmc"):
             if "r" in ix and "g" in ix and "b" in ix and len(row) > max(ix["r"], ix["g"], ix["b"]) \
                     and row[ix["r"]].strip():
                 rgb = (int(row[ix["r"]]), int(row[ix["g"]]), int(row[ix["b"]]))
+                if not all(0 <= v <= 255 for v in rgb):
+                    raise ValueError("outside 0 to 255")
             else:
                 rgb = parse_color(row[ix["hex"]])
         except (ValueError, KeyError, IndexError):
@@ -172,11 +155,6 @@ def load_palette(spec="dmc"):
     if len(threads) < 2:
         raise PaletteError(f"{os.path.basename(path)} has fewer than 2 colors")
     return threads
-
-
-def nearest(threads, lab, n=1, metric=de2000):
-    scored = sorted(threads, key=lambda t: metric(lab, t.lab))
-    return scored[:n]
 
 
 def find_code(threads, code):
