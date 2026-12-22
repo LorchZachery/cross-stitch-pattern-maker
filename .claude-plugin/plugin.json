@@ -1,6 +1,6 @@
 {
   "name": "cross-stitch-pattern-maker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Cross stitch pattern maker: turn a photo or picture into a printable cross stitch pattern with a symbol chart PDF, DMC thread list with skein counts and a preview. Tested Python scripts, no upload, works on Mac, Windows and Linux.",
   "author": {
     "name": "Lorch Labs LLC",

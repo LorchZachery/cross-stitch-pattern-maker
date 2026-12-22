@@ -11,7 +11,7 @@
     {
       "name": "cross-stitch-pattern-maker",
       "source": "./",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "Turn photos, pet portraits, logos and pixel art into printable cross stitch patterns: symbol chart PDF over pages, DMC floss numbers with skein counts, finished size for any fabric count, and a preview."
     }
   ]

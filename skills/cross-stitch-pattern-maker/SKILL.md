@@ -5,7 +5,7 @@ license: MIT
 compatibility: Python 3.9+ standard library. Works offline; no account, no upload. HEIC, WebP and TIFF need macOS (sips) or ImageMagick to convert; JPG, PNG, GIF and BMP need nothing.
 metadata:
   author: Lorch Labs LLC
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Cross Stitch Pattern Maker
@@ -22,7 +22,9 @@ Turn a picture into a printable cross stitch pattern with deterministic scripts.
 
 ## Running the scripts
 
-Scripts are in `scripts/` next to this file and need only Python 3.9+. Run them with this skill's folder as the base, for example `python3 scripts/pattern.py ~/Pictures/dog.jpg -o dog-pattern`. Every script has `--help`, prints a markdown report by default and JSON with `--json`. Exit code 0 means it worked; 1 means the picture couldn't be read or an option value didn't work (a size like 8ft, an unknown thread number), and the message says why; 2 means a mistyped option or a number out of range; 3 means some inputs worked and some didn't.
+Scripts are in `scripts/` next to this file and need only Python 3.9+. Run them with this skill's folder as the base, for example `python3 scripts/pattern.py ~/Pictures/dog.jpg -o dog-pattern`. Every script has `--help`, prints a markdown report by default and JSON with `--json`. Exit code 0 means it worked; 1 means the picture couldn't be read or an option value didn't work (a size like 8ft, an unknown thread number), and the message says why; 2 means a mistyped option or a number out of range; 3 means some inputs worked and some didn't. On Windows, use `py` (or `python`) if `python3` isn't found.
+
+**The user didn't say where the file is?** Don't ask for a path. Run `info.py` with no file (or `find_files.py`, with a folder to look in another place): it lists the likely files in Downloads, Desktop and Documents, newest first, with the next command. Name the one you are about to use, so the user can say if it's the wrong one. It reads only file names and the names inside zips.
 
 ## Which command for which request
 

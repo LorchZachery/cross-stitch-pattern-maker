@@ -92,13 +92,16 @@ def render(rs):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="info.py", description="Inspect a picture and plan a cross stitch pattern size.")
-    ap.add_argument("images", nargs="+", help="photos or pictures")
+    ap.add_argument("images", nargs="*", help="photos or pictures")
     ap.add_argument("--count", type=int, default=14, help="fabric count to plan for (default 14)")
     ap.add_argument("--finished-width", help="plan for this finished width, like 8in or 20cm")
     ap.add_argument("--finished-height", help="plan for this finished height, like 10in or 25cm")
     ap.add_argument("--no-converters", action="store_true", help="don't use sips or ImageMagick for HEIC/WebP")
     ap.add_argument("--json", action="store_true", help="JSON output")
     args = ap.parse_args(argv)
+    if not args.images:
+        import find_files
+        return find_files.main(["--json"] if args.json else [])
     if not 6 <= args.count <= 40:
         ap.error("--count must be between 6 and 40")
     rs = []
@@ -119,4 +122,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for _s in (sys.stdout, sys.stderr):  # Windows pipes default to cp1252, which can't print emoji
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())
